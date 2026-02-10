@@ -1,0 +1,39 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Build & Run
+
+```bash
+go build .     # produces ./gofunda binary
+./gofunda      # runs the demo in main.go
+```
+
+No tests or linter configured yet. Verify changes by building and running.
+
+## Architecture
+
+Go client for the Funda.nl real estate API, reverse-engineered from the Funda Android (Flutter/Dart) app. All code is in the `main` package across two files:
+
+- **`client.go`** — `Client` struct with TLS fingerprinting and all API logic
+- **`main.go`** — thin demo that exercises Client methods
+
+### Client design
+
+`NewClient()` builds an `http.Client` with a custom `DialTLSContext` that uses [uTLS](https://github.com/refraction-networking/utls) to reproduce the app's JA3 fingerprint. Two header generators (`listingHeaders`, `searchHeaders`) produce per-request Datadog trace IDs matching observed app traffic.
+
+Exported methods:
+- `Get(ctx, url)` / `Post(ctx, url, body, forSearch)` — low-level, return `([]byte, statusCode, error)`, handle gzip transparently
+- `GetListing(ctx, id)` — fetches a single listing; resolves tinyId vs globalId (8+ digits = tinyId first, fallback on 404)
+- `SearchListings(ctx, SearchParams)` — POSTs NDJSON to Funda's Elasticsearch `_msearch/template` endpoint, returns parsed `[]SearchResult`
+
+### Funda API endpoints
+
+| Purpose | URL | Method | Headers |
+|---------|-----|--------|---------|
+| Listing detail | `listing-detail-page.funda.io/api/v4/listing/object/nl/{tinyId\|globalId}/...` | GET | `listingHeaders` (includes `x-funda-app-platform: android`) |
+| Search | `listing-search-wonen.funda.io/_msearch/template` | POST (NDJSON) | `searchHeaders` (includes `referer`, `accept`) |
+
+### Reference implementation
+
+`pyfunda/` contains a vendored copy of the Python [pyfunda](https://github.com/whchien/pyfunda) library. Use it as a reference for API behavior, request formats, and additional query types not yet ported (polling, price history via Walter Living API).
