@@ -46,4 +46,4 @@ Exported methods:
 
 ### Reference implementation
 
-`pyfunda/` contains a vendored copy of the Python [pyfunda](https://github.com/whchien/pyfunda) library. Use it as a reference for API behavior, request formats, and additional query types not yet ported (polling, price history via Walter Living API).
+The upstream Python implementation is [pyfunda](https://github.com/0xMH/pyfunda) by 0xMH. Use it as a reference for API behavior, request formats, and additional query types not yet ported (polling, price history via Walter Living API). It is not checked in to this repository.
