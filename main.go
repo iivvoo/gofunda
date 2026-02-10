@@ -49,6 +49,8 @@ func runSearch(args []string) {
 	priceMax := fs.Int("price-max", 0, "maximum price in euros (0 = no limit)")
 	areaMin := fs.Int("area-min", 0, "minimum living area m² (0 = no limit)")
 	areaMax := fs.Int("area-max", 0, "maximum living area m² (0 = no limit)")
+	energyLabel := fs.String("energy-label", "", "energy labels, comma-separated (e.g. A,A+,A++)")
+	radius := fs.Int("radius", 0, "search radius in km from a single location (valid: 1,2,5,10,15,30,50)")
 	page := fs.Int("page", 0, "page number, 0-indexed, 15 results per page")
 	fs.Parse(args)
 
@@ -60,6 +62,13 @@ func runSearch(args []string) {
 	client := funda.NewClient()
 	ctx := context.Background()
 
+	var energyLabels []string
+	if *energyLabel != "" {
+		for _, l := range strings.Split(*energyLabel, ",") {
+			energyLabels = append(energyLabels, strings.TrimSpace(l))
+		}
+	}
+
 	results, err := client.SearchListings(ctx, funda.SearchParams{
 		Location:     locations,
 		OfferingType: *offeringType,
@@ -68,6 +77,8 @@ func runSearch(args []string) {
 		PriceMax:     *priceMax,
 		AreaMin:      *areaMin,
 		AreaMax:      *areaMax,
+		EnergyLabel:  energyLabels,
+		RadiusKm:     *radius,
 		Page:         *page,
 	})
 	if err != nil {

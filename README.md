@@ -91,6 +91,8 @@ results, err := client.SearchListings(ctx, funda.SearchParams{
 | `AreaMin` | `int` | Minimum living area in m². 0 = no lower bound. |
 | `AreaMax` | `int` | Maximum living area in m². 0 = no upper bound. |
 | `ObjectType` | `[]string` | Property types. Default: `["house", "apartment"]`. |
+| `EnergyLabel` | `[]string` | Energy labels to filter on, e.g. `["A", "A+", "A++"]`. nil = no filter. |
+| `RadiusKm` | `int` | Search radius in km from a single `Location` entry. Valid values: 1, 2, 5, 10, 15, 30, 50 (other values snap to nearest). Requires exactly one location; ignored if multiple locations are given. 0 = disabled. |
 | `Sort` | `string` | Sort order (see table below). |
 | `Page` | `int` | Zero-indexed page number. 15 results per page. |
 

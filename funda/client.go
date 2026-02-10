@@ -9,6 +9,7 @@ import (
 	"io"
 	"math/rand"
 	"net"
+	"strings"
 	"net/http"
 	"strconv"
 	"time"
@@ -35,6 +36,8 @@ type SearchParams struct {
 	AreaMin      int      // minimum living area m² (0 = no limit)
 	AreaMax      int      // maximum living area m² (0 = no limit)
 	ObjectType   []string // e.g. ["house","apartment"]; nil = default
+	EnergyLabel  []string // e.g. ["A","A+","A++"]; nil = no filter
+	RadiusKm     int      // search radius in km from a single Location (valid: 1,2,5,10,15,30,50; 0 = disabled)
 	Sort         string   // "newest","oldest","price_asc","price_desc","area_asc","area_desc","plot_desc","city","postcode"
 	Page         int      // 0-indexed page number
 }
@@ -212,8 +215,18 @@ func buildSearchBody(p SearchParams) ([]byte, error) {
 		"sort":             buildSort(p.Sort),
 	}
 
-	if len(p.Location) > 0 {
+	if len(p.Location) == 1 && p.RadiusKm > 0 {
+		params["radius_search"] = map[string]any{
+			"index": "geo-wonen-alias-prod",
+			"id":    strings.ToLower(strings.ReplaceAll(p.Location[0], " ", "-")) + "-0",
+			"path":  fmt.Sprintf("area_with_radius.%d", snapRadius(p.RadiusKm)),
+		}
+	} else if len(p.Location) > 0 {
 		params["selected_area"] = p.Location
+	}
+
+	if len(p.EnergyLabel) > 0 {
+		params["energy_label"] = p.EnergyLabel
 	}
 
 	if p.PriceMin > 0 || p.PriceMax > 0 {
@@ -272,6 +285,28 @@ func buildSort(s string) map[string]any {
 		return map[string]any{"field": v[0], "order": v[1]}
 	}
 	return map[string]any{"field": nil, "order": nil}
+}
+
+var validRadii = []int{1, 2, 5, 10, 15, 30, 50}
+
+// snapRadius returns the nearest valid radius value accepted by the geo index.
+func snapRadius(km int) int {
+	nearest := validRadii[0]
+	minDiff := abs(km - nearest)
+	for _, r := range validRadii[1:] {
+		if d := abs(km - r); d < minDiff {
+			minDiff = d
+			nearest = r
+		}
+	}
+	return nearest
+}
+
+func abs(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
 }
 
 // parseSearchResponse extracts SearchResults from the Elasticsearch response.
