@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	listingBaseURL   = "https://listing-detail-page.funda.io/api/v4/listing/object/nl"
-	tinyIDEndpoint   = listingBaseURL + "/tinyId/%s"
-	globalIDEndpoint = listingBaseURL + "/globalId/%s"
+	listingBaseURL    = "https://listing-detail-page.funda.io/api/v4/listing/object/nl"
+	listingEndpoint   = listingBaseURL + "/%s"       // bare ID, used for polling
+	tinyIDEndpoint    = listingBaseURL + "/tinyId/%s"
+	globalIDEndpoint  = listingBaseURL + "/globalId/%s"
 	searchURL        = "https://listing-search-wonen.funda.io/_msearch/template"
 	searchIndex      = "listings-wonen-searcher-alias-prod"
 	searchTemplateID = "search_result_20250805"
@@ -62,7 +63,14 @@ type SearchResult struct {
 
 // Client wraps an http.Client with Funda-specific TLS fingerprinting and headers.
 type Client struct {
-	http *http.Client
+	http       *http.Client
+	pollLogger func(id, status int)
+}
+
+// SetPollLogger sets a callback that is invoked for every skipped ID during
+// PollNewListings, receiving the ID and HTTP status code. Pass nil to disable.
+func (c *Client) SetPollLogger(fn func(id, status int)) {
+	c.pollLogger = fn
 }
 
 // NewClient creates a Client whose TLS handshake matches the Funda Android app.
@@ -192,6 +200,105 @@ func (c *Client) GetLatestID(ctx context.Context) (int, error) {
 		}
 	}
 	return max, nil
+}
+
+// PollResult is emitted by PollNewListings for each listing found.
+type PollResult struct {
+	ID   int
+	Body []byte
+}
+
+// PollNewListings scans for new listings by incrementing GlobalIDs sequentially,
+// querying the detail API directly. This catches listings before Elasticsearch
+// indexes them. It is a finite scan: it starts at sinceID+1 and terminates
+// after maxConsecutiveMisses consecutive non-200 responses (429 rate-limit
+// responses are retried after a 5s pause without counting as a miss). Pass
+// offeringType "buy" or "rent" to filter; empty string returns all. delay is
+// inserted between each request to avoid rate limiting; 200ms is a reasonable
+// starting point. The returned channel is closed when the scan completes.
+// Cancel ctx to stop early (useful for low starting IDs with high miss
+// thresholds).
+func (c *Client) PollNewListings(ctx context.Context, sinceID, maxConsecutiveMisses int, offeringType string, delay time.Duration) <-chan PollResult {
+	ch := make(chan PollResult)
+	go func() {
+		defer close(ch)
+		consecutiveMisses := 0
+		currentID := sinceID + 1
+		for consecutiveMisses < maxConsecutiveMisses {
+			select {
+			case <-ctx.Done():
+				return
+			default:
+			}
+
+			url := fmt.Sprintf(listingEndpoint, strconv.Itoa(currentID))
+			body, status, err := c.Get(ctx, url)
+			if err != nil {
+				if c.pollLogger != nil {
+					c.pollLogger(currentID, 0)
+				}
+				consecutiveMisses++
+				currentID++
+				continue
+			}
+
+			if status == http.StatusTooManyRequests {
+				// Back off and retry the same ID; do not advance the miss counter.
+				if c.pollLogger != nil {
+					c.pollLogger(currentID, status)
+				}
+				select {
+				case <-time.After(5 * time.Second):
+				case <-ctx.Done():
+					return
+				}
+				continue
+			}
+
+			if status != http.StatusOK {
+				if c.pollLogger != nil {
+					c.pollLogger(currentID, status)
+				}
+				consecutiveMisses++
+				currentID++
+				continue
+			}
+
+			consecutiveMisses = 0
+
+			if offeringType != "" {
+				var envelope struct {
+					OfferingType string `json:"OfferingType"`
+				}
+				if err := json.Unmarshal(body, &envelope); err == nil {
+					expected := "Sale"
+					if offeringType == "rent" {
+						expected = "Rental"
+					}
+					if envelope.OfferingType != expected {
+						currentID++
+						continue
+					}
+				}
+			}
+
+			select {
+			case ch <- PollResult{ID: currentID, Body: body}:
+			case <-ctx.Done():
+				return
+			}
+			currentID++
+
+			if delay > 0 {
+				select {
+				case <-time.After(delay):
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
+	return ch
 }
 
 // buildSearchBody constructs the NDJSON request for _msearch/template.

@@ -142,6 +142,37 @@ fmt.Println(id) // e.g. 7852306
 
 ---
 
+### `(*Client) PollNewListings(ctx, sinceID, maxConsecutiveMisses int, offeringType string, delay time.Duration) <-chan PollResult`
+
+Scans for new listings by incrementing `GlobalID`s sequentially against the detail API, bypassing Elasticsearch. This catches listings before they appear in search results. Despite the name (kept in sync with pyfunda), this is a **finite scan**, not a persistent watcher — it terminates after hitting enough consecutive misses.
+
+Starts at `sinceID+1` and stops after `maxConsecutiveMisses` consecutive non-200 responses. 429 rate-limit responses are retried after a 5-second pause without counting as a miss. Pass `"buy"` or `"rent"` to filter by offering type; empty string returns all. `delay` is inserted between each request (200ms is a reasonable default). The channel is closed when the scan completes. Cancel `ctx` to stop early (useful for low starting IDs with high miss thresholds).
+
+```go
+id, err := client.GetLatestID(ctx)
+
+for result := range client.PollNewListings(ctx, id, 100, "buy", 200*time.Millisecond) {
+    fmt.Printf("ID %d: %s\n", result.ID, result.Body)
+}
+```
+
+Use `SetPollLogger` to observe skipped IDs:
+
+```go
+client.SetPollLogger(func(id, status int) {
+    fmt.Fprintf(os.Stderr, "skip %d (status %d)\n", id, status)
+})
+```
+
+`PollResult` fields:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `ID` | `int` | The GlobalID that was fetched |
+| `Body` | `[]byte` | Raw JSON response from the detail API |
+
+---
+
 ### `(*Client) GetListing(ctx, id string) ([]byte, error)`
 
 Fetches a single listing's full detail JSON by ID. Returns the raw response body.

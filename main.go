@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/signal"
 	"strings"
+	"time"
 
 	"github.com/iivvoo/gofunda/funda"
 )
@@ -18,6 +20,7 @@ Commands:
   search     Search listings
   listing    Fetch a single listing by ID (prints raw JSON)
   latest-id  Print the highest listing ID currently in the search index
+  poll       Scan for new listings by incrementing IDs, bypassing Elasticsearch
 
 `
 
@@ -34,6 +37,8 @@ func main() {
 		runListing(os.Args[2:])
 	case "latest-id":
 		runLatestID()
+	case "poll":
+		runPoll(os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command: %s\n\n%s", os.Args[1], usage)
 		os.Exit(1)
@@ -102,6 +107,74 @@ func runLatestID() {
 		log.Fatal(err)
 	}
 	fmt.Println(id)
+}
+
+func runPoll(args []string) {
+	fs := flag.NewFlagSet("poll", flag.ExitOnError)
+	sinceID := fs.Int("since-id", 0, "start polling from this ID+1 (default: fetch via latest-id)")
+	maxMisses := fs.Int("max-misses", 100, "stop after this many consecutive non-200 responses")
+	offeringType := fs.String("type", "", "filter by offering type: buy or rent (default: all)")
+	delay := fs.Duration("delay", 200*time.Millisecond, "delay between requests")
+	jsonOut := fs.Bool("json", false, "print full JSON for each listing instead of a summary line")
+	verbose := fs.Bool("v", false, "print skipped IDs and status codes to stderr")
+	fs.Parse(args)
+
+	client := funda.NewClient()
+	if *verbose {
+		client.SetPollLogger(func(id, status int) {
+			fmt.Fprintf(os.Stderr, "  skip ID %d (status %d)\n", id, status)
+		})
+	}
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+
+	startID := *sinceID
+	if startID == 0 {
+		fmt.Fprintln(os.Stderr, "fetching latest ID...")
+		id, err := client.GetLatestID(ctx)
+		if err != nil {
+			log.Fatal(err)
+		}
+		startID = id
+		fmt.Fprintf(os.Stderr, "polling from ID %d\n", startID+1)
+	}
+
+	for result := range client.PollNewListings(ctx, startID, *maxMisses, *offeringType, *delay) {
+		if *jsonOut {
+			var v any
+			if err := json.Unmarshal(result.Body, &v); err != nil {
+				os.Stdout.Write(result.Body)
+			} else {
+				enc := json.NewEncoder(os.Stdout)
+				enc.SetIndent("", "  ")
+				enc.Encode(v)
+			}
+			continue
+		}
+
+		var listing struct {
+			AddressDetails struct {
+				Title string `json:"Title"`
+				City  string `json:"City"`
+			} `json:"AddressDetails"`
+			Price struct {
+				NumericSellingPrice int `json:"NumericSellingPrice"`
+				NumericRentalPrice  int `json:"NumericRentalPrice"`
+			} `json:"Price"`
+			OfferingType string `json:"OfferingType"`
+		}
+		if err := json.Unmarshal(result.Body, &listing); err != nil {
+			fmt.Fprintf(os.Stderr, "ID %d: parse error: %v\n", result.ID, err)
+			continue
+		}
+		price := listing.Price.NumericSellingPrice
+		if price == 0 {
+			price = listing.Price.NumericRentalPrice
+		}
+		fmt.Printf("ID %-10d %-35s %-20s €%d\n",
+			result.ID, listing.AddressDetails.Title, listing.AddressDetails.City, price)
+	}
 }
 
 func runListing(args []string) {
