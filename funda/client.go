@@ -169,6 +169,28 @@ func (c *Client) SearchListings(ctx context.Context, p SearchParams) ([]SearchRe
 	return parseSearchResponse(raw)
 }
 
+// GetLatestID returns the highest GlobalID currently in Funda's search index.
+// Useful as a starting point for polling new listings by ID.
+func (c *Client) GetLatestID(ctx context.Context) (int, error) {
+	results, err := c.SearchListings(ctx, SearchParams{
+		OfferingType: "buy",
+		Sort:         "newest",
+	})
+	if err != nil {
+		return 0, err
+	}
+	if len(results) == 0 {
+		return 0, fmt.Errorf("get_latest_id: no results returned")
+	}
+	max := results[0].GlobalID
+	for _, r := range results[1:] {
+		if r.GlobalID > max {
+			max = r.GlobalID
+		}
+	}
+	return max, nil
+}
+
 // buildSearchBody constructs the NDJSON request for _msearch/template.
 func buildSearchBody(p SearchParams) ([]byte, error) {
 	if p.OfferingType == "" {

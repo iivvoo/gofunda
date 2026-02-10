@@ -129,6 +129,17 @@ results, err := client.SearchListings(ctx, funda.SearchParams{
 
 ---
 
+### `(*Client) GetLatestID(ctx) (int, error)`
+
+Returns the highest `GlobalID` currently in Funda's search index by fetching the first page of newest buy listings. Useful as a starting point for polling new listings by ID.
+
+```go
+id, err := client.GetLatestID(ctx)
+fmt.Println(id) // e.g. 7852306
+```
+
+---
+
 ### `(*Client) GetListing(ctx, id string) ([]byte, error)`
 
 Fetches a single listing's full detail JSON by ID. Returns the raw response body.

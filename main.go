@@ -15,8 +15,9 @@ import (
 const usage = `Usage: gofunda <command> [options]
 
 Commands:
-  search    Search listings
-  listing   Fetch a single listing by ID (prints raw JSON)
+  search     Search listings
+  listing    Fetch a single listing by ID (prints raw JSON)
+  latest-id  Print the highest listing ID currently in the search index
 
 `
 
@@ -31,6 +32,8 @@ func main() {
 		runSearch(os.Args[2:])
 	case "listing":
 		runListing(os.Args[2:])
+	case "latest-id":
+		runLatestID()
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command: %s\n\n%s", os.Args[1], usage)
 		os.Exit(1)
@@ -77,6 +80,17 @@ func runSearch(args []string) {
 		fmt.Printf("    €%d | %dm² | %d bed | %s | ID %d\n",
 			r.Price, r.LivingArea, r.Bedrooms, r.EnergyLabel, r.GlobalID)
 	}
+}
+
+func runLatestID() {
+	client := funda.NewClient()
+	ctx := context.Background()
+
+	id, err := client.GetLatestID(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(id)
 }
 
 func runListing(args []string) {
