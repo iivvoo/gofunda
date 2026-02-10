@@ -13,10 +13,20 @@ No tests or linter configured yet. Verify changes by building and running.
 
 ## Architecture
 
-Go client for the Funda.nl real estate API, reverse-engineered from the Funda Android (Flutter/Dart) app. All code is in the `main` package across two files:
+Go client for the Funda.nl real estate API, reverse-engineered from the Funda Android (Flutter/Dart) app. Files:
 
-- **`client.go`** — `Client` struct with TLS fingerprinting and all API logic
+- **`funda/client.go`** — `package funda`; `Client` struct with TLS fingerprinting and all API logic
 - **`main.go`** — thin demo that exercises Client methods
+- **`README.md`** — user-facing docs; **keep this in sync with the API at all times**
+
+## README maintenance
+
+Whenever you change `funda/client.go`, also update `README.md`:
+
+- If a method signature changes, update its section under **API reference**.
+- If a struct field is added, removed, or renamed (`SearchParams`, `SearchResult`), update the corresponding table.
+- If an endpoint URL, index name (`searchIndex`), or template ID (`searchTemplateID`) changes, update the **Funda API endpoints** table and the NDJSON format block.
+- If sort options change, update the sort values table.
 
 ### Client design
 

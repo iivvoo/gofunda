@@ -1,4 +1,4 @@
-package main
+package funda
 
 import (
 	"bytes"
@@ -17,13 +17,13 @@ import (
 )
 
 const (
-	listingBaseURL    = "https://listing-detail-page.funda.io/api/v4/listing/object/nl"
-	tinyIDEndpoint    = listingBaseURL + "/tinyId/%s"
-	globalIDEndpoint  = listingBaseURL + "/globalId/%s"
-	searchURL         = "https://listing-search-wonen.funda.io/_msearch/template"
-	searchIndex       = "listings-wonen-searcher-alias-prod"
-	searchTemplateID  = "search_result_20250805"
-	pageSize          = 15
+	listingBaseURL   = "https://listing-detail-page.funda.io/api/v4/listing/object/nl"
+	tinyIDEndpoint   = listingBaseURL + "/tinyId/%s"
+	globalIDEndpoint = listingBaseURL + "/globalId/%s"
+	searchURL        = "https://listing-search-wonen.funda.io/_msearch/template"
+	searchIndex      = "listings-wonen-searcher-alias-prod"
+	searchTemplateID = "search_result_20250805"
+	pageSize         = 15
 )
 
 // SearchParams controls the search query filters.
@@ -41,20 +41,20 @@ type SearchParams struct {
 
 // SearchResult holds a single search hit.
 type SearchResult struct {
-	GlobalID        int
-	Title           string
-	City            string
-	Postcode        string
-	Province        string
-	Neighbourhood   string
-	Price           int
-	LivingArea      int
-	PlotArea        int
-	Bedrooms        int
-	EnergyLabel     string
-	ObjectType      string
+	GlobalID         int
+	Title            string
+	City             string
+	Postcode         string
+	Province         string
+	Neighbourhood    string
+	Price            int
+	LivingArea       int
+	PlotArea         int
+	Bedrooms         int
+	EnergyLabel      string
+	ObjectType       string
 	ConstructionType string
-	Photos          []string
+	Photos           []string
 }
 
 // Client wraps an http.Client with Funda-specific TLS fingerprinting and headers.
@@ -272,14 +272,14 @@ func parseSearchResponse(data []byte) ([]SearchResult, error) {
 							SellingPrice []int `json:"selling_price"`
 							RentPrice    []int `json:"rent_price"`
 						} `json:"price"`
-						FloorArea        []int    `json:"floor_area"`
-						PlotAreaRange    struct {
+						FloorArea     []int `json:"floor_area"`
+						PlotAreaRange struct {
 							Gte int `json:"gte"`
 						} `json:"plot_area_range"`
-						Bedrooms         int      `json:"number_of_bedrooms"`
-						EnergyLabel      string   `json:"energy_label"`
-						ObjectType       string   `json:"object_type"`
-						ConstructionType string   `json:"construction_type"`
+						Bedrooms         int               `json:"number_of_bedrooms"`
+						EnergyLabel      string            `json:"energy_label"`
+						ObjectType       string            `json:"object_type"`
+						ConstructionType string            `json:"construction_type"`
 						ThumbnailID      []json.RawMessage `json:"thumbnail_id"`
 					} `json:"_source"`
 				} `json:"hits"`

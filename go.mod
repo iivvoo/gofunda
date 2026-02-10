@@ -1,4 +1,4 @@
-module gofunda
+module github.com/iivvoo/gofunda
 
 go 1.25.5
 

@@ -4,14 +4,16 @@ import (
 	"context"
 	"fmt"
 	"log"
+
+	"github.com/iivvoo/gofunda/funda"
 )
 
 func main() {
-	client := NewClient()
+	client := funda.NewClient()
 	ctx := context.Background()
 
 	// Search Amsterdam, page 0 (15 results max)
-	results, err := client.SearchListings(ctx, SearchParams{
+	results, err := client.SearchListings(ctx, funda.SearchParams{
 		Location:     []string{"amsterdam"},
 		OfferingType: "buy",
 		Sort:         "newest",
