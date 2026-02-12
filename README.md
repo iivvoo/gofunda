@@ -115,19 +115,36 @@ results, err := client.SearchListings(ctx, funda.SearchParams{
 | Field | Type | Description |
 |-------|------|-------------|
 | `GlobalID` | `int` | Funda's internal numeric listing ID |
-| `Title` | `string` | Street name and house number |
+| `Title` | `string` | Street name and house number combined |
+| `StreetName` | `string` | Street name |
+| `HouseNumber` | `string` | House number |
+| `HouseNumberSuffix` | `string` | House number suffix (e.g. `"2"`, `"A"`) |
 | `City` | `string` | City name |
 | `Postcode` | `string` | Postal code |
 | `Province` | `string` | Province name |
 | `Neighbourhood` | `string` | Neighbourhood name |
 | `Price` | `int` | Asking price in euros (selling or rental) |
+| `PriceCondition` | `string` | `"kosten_koper"` (k.k.) or `"vrij_op_naam"` (v.o.n.) |
 | `LivingArea` | `int` | Living area in m² |
 | `PlotArea` | `int` | Plot area in m² |
 | `Bedrooms` | `int` | Number of bedrooms |
+| `Rooms` | `int` | Total number of rooms |
 | `EnergyLabel` | `string` | Energy label (e.g. `"A"`, `"B"`) |
 | `ObjectType` | `string` | Property type (e.g. `"house"`, `"apartment"`) |
-| `ConstructionType` | `string` | Construction type (e.g. `"existing"`) |
+| `OfferingType` | `string` | `"buy"` or `"rent"` |
+| `ConstructionType` | `string` | Construction type (e.g. `"resale"`) |
+| `PublishDate` | `string` | ISO 8601 publication timestamp |
+| `DetailURL` | `string` | Relative URL path (e.g. `"/detail/koop/amsterdam/..."`) |
+| `Agent` | `SearchAgent` | Listing broker (see below) |
 | `Photos` | `[]string` | Up to 5 thumbnail IDs |
+
+**`SearchAgent`:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `ID` | `int` | Broker ID |
+| `Name` | `string` | Broker name |
+| `Association` | `string` | Professional association (e.g. `"NVM"`) |
 
 ---
 

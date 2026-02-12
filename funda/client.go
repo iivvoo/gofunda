@@ -45,20 +45,36 @@ type SearchParams struct {
 
 // SearchResult holds a single search hit.
 type SearchResult struct {
-	GlobalID         int
-	Title            string
-	City             string
-	Postcode         string
-	Province         string
-	Neighbourhood    string
-	Price            int
-	LivingArea       int
-	PlotArea         int
-	Bedrooms         int
-	EnergyLabel      string
-	ObjectType       string
-	ConstructionType string
-	Photos           []string
+	GlobalID            int
+	Title               string // "StreetName HouseNumber"
+	StreetName          string
+	HouseNumber         string
+	HouseNumberSuffix   string
+	City                string
+	Postcode            string
+	Province            string
+	Neighbourhood       string
+	Price               int
+	PriceCondition      string // "kosten_koper" (k.k.) or "vrij_op_naam" (v.o.n.)
+	LivingArea          int
+	PlotArea            int
+	Bedrooms            int
+	Rooms               int
+	EnergyLabel         string
+	ObjectType          string
+	OfferingType        string // "buy" or "rent"
+	ConstructionType    string
+	PublishDate         string
+	DetailURL           string // relative URL, e.g. "/detail/koop/amsterdam/..."
+	Agent               SearchAgent
+	Photos              []string
+}
+
+// SearchAgent holds broker info from a search hit.
+type SearchAgent struct {
+	ID          int
+	Name        string
+	Association string // e.g. "NVM"
 }
 
 // Client wraps an http.Client with Funda-specific TLS fingerprinting and headers.
@@ -425,26 +441,38 @@ func parseSearchResponse(data []byte) ([]SearchResult, error) {
 					ID     string `json:"_id"`
 					Source struct {
 						Address struct {
-							StreetName    string `json:"street_name"`
-							HouseNumber   string `json:"house_number"`
-							City          string `json:"city"`
-							PostalCode    string `json:"postal_code"`
-							Province      string `json:"province"`
-							Neighbourhood string `json:"neighbourhood"`
+							StreetName        string `json:"street_name"`
+							HouseNumber       string `json:"house_number"`
+							HouseNumberSuffix string `json:"house_number_suffix"`
+							City              string `json:"city"`
+							PostalCode        string `json:"postal_code"`
+							Province          string `json:"province"`
+							Neighbourhood     string `json:"neighbourhood"`
 						} `json:"address"`
 						Price struct {
-							SellingPrice []int `json:"selling_price"`
-							RentPrice    []int `json:"rent_price"`
+							SellingPrice          []int  `json:"selling_price"`
+							RentPrice             []int  `json:"rent_price"`
+							SellingPriceCondition string `json:"selling_price_condition"`
+							RentPriceCondition    string `json:"rent_price_condition"`
 						} `json:"price"`
 						FloorArea     []int `json:"floor_area"`
 						PlotAreaRange struct {
 							Gte int `json:"gte"`
 						} `json:"plot_area_range"`
 						Bedrooms         int               `json:"number_of_bedrooms"`
+						Rooms            int               `json:"number_of_rooms"`
 						EnergyLabel      string            `json:"energy_label"`
 						ObjectType       string            `json:"object_type"`
+						OfferingType     []string          `json:"offering_type"`
 						ConstructionType string            `json:"construction_type"`
-						ThumbnailID      []json.RawMessage `json:"thumbnail_id"`
+						PublishDate      string            `json:"publish_date"`
+						DetailURL        string            `json:"object_detail_page_relative_url"`
+						Agent            []struct {
+							ID          int    `json:"id"`
+							Name        string `json:"name"`
+							Association string `json:"association"`
+						} `json:"agent"`
+						ThumbnailID []json.RawMessage `json:"thumbnail_id"`
 					} `json:"_source"`
 				} `json:"hits"`
 			} `json:"hits"`
@@ -487,21 +515,46 @@ func parseSearchResponse(data []byte) ([]SearchResult, error) {
 			title += " " + h.Source.Address.HouseNumber
 		}
 
+		priceCondition := h.Source.Price.SellingPriceCondition
+		if priceCondition == "" {
+			priceCondition = h.Source.Price.RentPriceCondition
+		}
+
+		offeringType := ""
+		if len(h.Source.OfferingType) > 0 {
+			offeringType = h.Source.OfferingType[0]
+		}
+
+		var agent SearchAgent
+		if len(h.Source.Agent) > 0 {
+			a := h.Source.Agent[0]
+			agent = SearchAgent{ID: a.ID, Name: a.Name, Association: a.Association}
+		}
+
 		results = append(results, SearchResult{
-			GlobalID:         gid,
-			Title:            title,
-			City:             h.Source.Address.City,
-			Postcode:         h.Source.Address.PostalCode,
-			Province:         h.Source.Address.Province,
-			Neighbourhood:    h.Source.Address.Neighbourhood,
-			Price:            price,
-			LivingArea:       area,
-			PlotArea:         h.Source.PlotAreaRange.Gte,
-			Bedrooms:         h.Source.Bedrooms,
-			EnergyLabel:      h.Source.EnergyLabel,
-			ObjectType:       h.Source.ObjectType,
-			ConstructionType: h.Source.ConstructionType,
-			Photos:           photos,
+			GlobalID:          gid,
+			Title:             title,
+			StreetName:        h.Source.Address.StreetName,
+			HouseNumber:       h.Source.Address.HouseNumber,
+			HouseNumberSuffix: h.Source.Address.HouseNumberSuffix,
+			City:              h.Source.Address.City,
+			Postcode:          h.Source.Address.PostalCode,
+			Province:          h.Source.Address.Province,
+			Neighbourhood:     h.Source.Address.Neighbourhood,
+			Price:             price,
+			PriceCondition:    priceCondition,
+			LivingArea:        area,
+			PlotArea:          h.Source.PlotAreaRange.Gte,
+			Bedrooms:          h.Source.Bedrooms,
+			Rooms:             h.Source.Rooms,
+			EnergyLabel:       h.Source.EnergyLabel,
+			ObjectType:        h.Source.ObjectType,
+			OfferingType:      offeringType,
+			ConstructionType:  h.Source.ConstructionType,
+			PublishDate:       h.Source.PublishDate,
+			DetailURL:         h.Source.DetailURL,
+			Agent:             agent,
+			Photos:            photos,
 		})
 	}
 	return results, nil
