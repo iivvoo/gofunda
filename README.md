@@ -65,7 +65,7 @@ client := funda.NewClient()
 
 ### `(*Client) SearchListings(ctx, SearchParams) ([]SearchResult, error)`
 
-Searches Funda's Elasticsearch index. Returns up to 15 results per page.
+Searches Funda's Elasticsearch index. Returns up to `PageSize` results per page (default 15).
 
 ```go
 results, err := client.SearchListings(ctx, funda.SearchParams{
@@ -94,7 +94,8 @@ results, err := client.SearchListings(ctx, funda.SearchParams{
 | `EnergyLabel` | `[]string` | Energy labels to filter on, e.g. `["A", "A+", "A++"]`. nil = no filter. |
 | `RadiusKm` | `int` | Search radius in km from a single `Location` entry. Valid values: 1, 2, 5, 10, 15, 30, 50 (other values snap to nearest). Requires exactly one location; ignored if multiple locations are given. 0 = disabled. |
 | `Sort` | `string` | Sort order (see table below). |
-| `Page` | `int` | Zero-indexed page number. 15 results per page. |
+| `Page` | `int` | Zero-indexed page number. |
+| `PageSize` | `int` | Results per page. 0 = default (15). |
 
 **Sort values:**
 
