@@ -80,6 +80,7 @@ type SearchAgent struct {
 // Client wraps an http.Client with Funda-specific TLS fingerprinting and headers.
 type Client struct {
 	http       *http.Client
+	transport  *http.Transport
 	pollLogger func(id, status int)
 }
 
@@ -87,6 +88,13 @@ type Client struct {
 // PollNewListings, receiving the ID and HTTP status code. Pass nil to disable.
 func (c *Client) SetPollLogger(fn func(id, status int)) {
 	c.pollLogger = fn
+}
+
+// CloseIdleConnections closes any idle keep-alive connections in the
+// underlying transport. Call this to reset the connection pool after a
+// failure before retrying.
+func (c *Client) CloseIdleConnections() {
+	c.transport.CloseIdleConnections()
 }
 
 // NewClient creates a Client whose TLS handshake matches the Funda Android app.
@@ -118,7 +126,8 @@ func NewClient() *Client {
 	}
 
 	return &Client{
-		http: &http.Client{Transport: transport, Timeout: 30 * time.Second},
+		http:      &http.Client{Transport: transport, Timeout: 30 * time.Second},
+		transport: transport,
 	}
 }
 
