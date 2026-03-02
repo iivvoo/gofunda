@@ -9,19 +9,19 @@ import (
 	"io"
 	"math/rand"
 	"net"
-	"strings"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	utls "github.com/refraction-networking/utls"
 )
 
 const (
-	listingBaseURL    = "https://listing-detail-page.funda.io/api/v4/listing/object/nl"
-	listingEndpoint   = listingBaseURL + "/%s"       // bare ID, used for polling
-	tinyIDEndpoint    = listingBaseURL + "/tinyId/%s"
-	globalIDEndpoint  = listingBaseURL + "/globalId/%s"
+	listingBaseURL   = "https://listing-detail-page.funda.io/api/v4/listing/object/nl"
+	listingEndpoint  = listingBaseURL + "/%s" // bare ID, used for polling
+	tinyIDEndpoint   = listingBaseURL + "/tinyId/%s"
+	globalIDEndpoint = listingBaseURL + "/globalId/%s"
 	searchURL        = "https://listing-search-wonen.funda.io/_msearch/template"
 	searchIndex      = "listings-wonen-searcher-alias-prod"
 	searchTemplateID = "search_result_20250805"
@@ -41,34 +41,33 @@ type SearchParams struct {
 	RadiusKm     int      // search radius in km from a single Location (valid: 1,2,5,10,15,30,50; 0 = disabled)
 	Sort         string   // "newest","oldest","price_asc","price_desc","area_asc","area_desc","plot_desc","city","postcode"
 	Page         int      // 0-indexed page number
-	PageSize     int      // results per page (0 = default 15)
 }
 
 // SearchResult holds a single search hit.
 type SearchResult struct {
-	GlobalID            int
-	Title               string // "StreetName HouseNumber"
-	StreetName          string
-	HouseNumber         string
-	HouseNumberSuffix   string
-	City                string
-	Postcode            string
-	Province            string
-	Neighbourhood       string
-	Price               int
-	PriceCondition      string // "kosten_koper" (k.k.) or "vrij_op_naam" (v.o.n.)
-	LivingArea          int
-	PlotArea            int
-	Bedrooms            int
-	Rooms               int
-	EnergyLabel         string
-	ObjectType          string
-	OfferingType        string // "buy" or "rent"
-	ConstructionType    string
-	PublishDate         string
-	DetailURL           string // relative URL, e.g. "/detail/koop/amsterdam/..."
-	Agent               SearchAgent
-	Photos              []string
+	GlobalID          int
+	Title             string // "StreetName HouseNumber"
+	StreetName        string
+	HouseNumber       string
+	HouseNumberSuffix string
+	City              string
+	Postcode          string
+	Province          string
+	Neighbourhood     string
+	Price             int
+	PriceCondition    string // "kosten_koper" (k.k.) or "vrij_op_naam" (v.o.n.)
+	LivingArea        int
+	PlotArea          int
+	Bedrooms          int
+	Rooms             int
+	EnergyLabel       string
+	ObjectType        string
+	OfferingType      string // "buy" or "rent"
+	ConstructionType  string
+	PublishDate       string
+	DetailURL         string // relative URL, e.g. "/detail/koop/amsterdam/..."
+	Agent             SearchAgent
+	Photos            []string
 }
 
 // SearchAgent holds broker info from a search hit.
@@ -344,7 +343,7 @@ func buildSearchBody(p SearchParams) ([]byte, error) {
 		"object_type":      objectType,
 		"publication_date": map[string]any{"no_preference": true},
 		"offering_type":    p.OfferingType,
-		"page":             map[string]any{"from": p.Page * effectivePageSize(p.PageSize), "size": effectivePageSize(p.PageSize)},
+		"page":             map[string]any{"from": p.Page * pageSize},
 		"sort":             buildSort(p.Sort),
 	}
 
@@ -435,13 +434,6 @@ func snapRadius(km int) int {
 	return nearest
 }
 
-func effectivePageSize(n int) int {
-	if n > 0 {
-		return n
-	}
-	return pageSize
-}
-
 func abs(x int) int {
 	if x < 0 {
 		return -x
@@ -476,14 +468,14 @@ func parseSearchResponse(data []byte) ([]SearchResult, error) {
 						PlotAreaRange struct {
 							Gte int `json:"gte"`
 						} `json:"plot_area_range"`
-						Bedrooms         int               `json:"number_of_bedrooms"`
-						Rooms            int               `json:"number_of_rooms"`
-						EnergyLabel      string            `json:"energy_label"`
-						ObjectType       string            `json:"object_type"`
-						OfferingType     []string          `json:"offering_type"`
-						ConstructionType string            `json:"construction_type"`
-						PublishDate      string            `json:"publish_date"`
-						DetailURL        string            `json:"object_detail_page_relative_url"`
+						Bedrooms         int      `json:"number_of_bedrooms"`
+						Rooms            int      `json:"number_of_rooms"`
+						EnergyLabel      string   `json:"energy_label"`
+						ObjectType       string   `json:"object_type"`
+						OfferingType     []string `json:"offering_type"`
+						ConstructionType string   `json:"construction_type"`
+						PublishDate      string   `json:"publish_date"`
+						DetailURL        string   `json:"object_detail_page_relative_url"`
 						Agent            []struct {
 							ID          int    `json:"id"`
 							Name        string `json:"name"`
