@@ -90,18 +90,27 @@ func (c *Client) SetPollLogger(fn func(id, status int)) {
 	c.pollLogger = fn
 }
 
-// CloseIdleConnections closes any idle keep-alive connections in the
-// underlying transport. Call this to reset the connection pool after a
-// failure before retrying.
-func (c *Client) CloseIdleConnections() {
-	c.transport.CloseIdleConnections()
+// Reset replaces the underlying HTTP transport and client with fresh ones,
+// discarding all cached connections and state. Use this after persistent
+// errors to ensure a clean slate before retrying.
+func (c *Client) Reset() {
+	t := newTransport()
+	c.transport = t
+	c.http = &http.Client{Transport: t, Timeout: 30 * time.Second}
 }
 
 // NewClient creates a Client whose TLS handshake matches the Funda Android app.
 func NewClient() *Client {
-	spec := fundaSpec()
+	t := newTransport()
+	return &Client{
+		http:      &http.Client{Transport: t, Timeout: 30 * time.Second},
+		transport: t,
+	}
+}
 
-	transport := &http.Transport{
+func newTransport() *http.Transport {
+	spec := fundaSpec()
+	return &http.Transport{
 		DisableCompression: true, // we send Accept-Encoding manually
 		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			host, _, err := net.SplitHostPort(addr)
@@ -123,11 +132,6 @@ func NewClient() *Client {
 			}
 			return tlsConn, nil
 		},
-	}
-
-	return &Client{
-		http:      &http.Client{Transport: transport, Timeout: 30 * time.Second},
-		transport: transport,
 	}
 }
 
