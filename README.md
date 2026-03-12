@@ -133,6 +133,7 @@ results, err := client.SearchListings(ctx, funda.SearchParams{
 | `EnergyLabel` | `string` | Energy label (e.g. `"A"`, `"B"`) |
 | `ObjectType` | `string` | Property type (e.g. `"house"`, `"apartment"`) |
 | `OfferingType` | `string` | `"buy"` or `"rent"` |
+| `Availability` | `string` | `"available"`, `"negotiations"`, or `"sold"` |
 | `ConstructionType` | `string` | Construction type (e.g. `"resale"`) |
 | `PublishDate` | `string` | ISO 8601 publication timestamp |
 | `DetailURL` | `string` | Relative URL path (e.g. `"/detail/koop/amsterdam/..."`) |

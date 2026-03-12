@@ -64,6 +64,7 @@ type SearchResult struct {
 	EnergyLabel       string
 	ObjectType        string
 	OfferingType      string // "buy" or "rent"
+	Availability      string // "available", "negotiations", or "sold" (API value "unavailable" is normalised back to "sold")
 	ConstructionType  string
 	PublishDate       string
 	DetailURL         string // relative URL, e.g. "/detail/koop/amsterdam/..."
@@ -498,7 +499,7 @@ func parseSearchResponse(data []byte) ([]SearchResult, error) {
 							Association string `json:"association"`
 						} `json:"agent"`
 						ThumbnailID []json.RawMessage `json:"thumbnail_id"`
-					} `json:"_source"`
+						Status      string            `json:"status"`					} `json:"_source"`
 				} `json:"hits"`
 			} `json:"hits"`
 		} `json:"responses"`
@@ -550,6 +551,11 @@ func parseSearchResponse(data []byte) ([]SearchResult, error) {
 			offeringType = h.Source.OfferingType[0]
 		}
 
+		availability := h.Source.Status
+		if availability == "unavailable" {
+			availability = "sold"
+		}
+
 		var agent SearchAgent
 		if len(h.Source.Agent) > 0 {
 			a := h.Source.Agent[0]
@@ -575,6 +581,7 @@ func parseSearchResponse(data []byte) ([]SearchResult, error) {
 			EnergyLabel:       h.Source.EnergyLabel,
 			ObjectType:        h.Source.ObjectType,
 			OfferingType:      offeringType,
+			Availability:      availability,
 			ConstructionType:  h.Source.ConstructionType,
 			PublishDate:       h.Source.PublishDate,
 			DetailURL:         h.Source.DetailURL,
