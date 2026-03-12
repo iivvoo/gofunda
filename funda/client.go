@@ -41,6 +41,7 @@ type SearchParams struct {
 	RadiusKm     int      // search radius in km from a single Location (valid: 1,2,5,10,15,30,50; 0 = disabled)
 	Sort         string   // "newest","oldest","price_asc","price_desc","area_asc","area_desc","plot_desc","city","postcode"
 	Page         int      // 0-indexed page number
+	Availability []string // e.g. ["available","negotiations","sold"]; nil = ["available","negotiations"]; "sold" is mapped to "unavailable" (API terminology)
 }
 
 // SearchResult holds a single search hit.
@@ -339,9 +340,20 @@ func buildSearchBody(p SearchParams) ([]byte, error) {
 	if len(objectType) == 0 {
 		objectType = []string{"house", "apartment"}
 	}
+	availability := make([]string, 0, len(p.Availability))
+	for _, v := range p.Availability {
+		if v == "sold" {
+			availability = append(availability, "unavailable")
+		} else {
+			availability = append(availability, v)
+		}
+	}
+	if len(availability) == 0 {
+		availability = []string{"available", "negotiations"}
+	}
 
 	params := map[string]any{
-		"availability":     []string{"available", "negotiations"},
+		"availability":     availability,
 		"type":             []string{"single"},
 		"zoning":           []string{"residential"},
 		"object_type":      objectType,

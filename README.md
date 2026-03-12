@@ -95,6 +95,7 @@ results, err := client.SearchListings(ctx, funda.SearchParams{
 | `RadiusKm` | `int` | Search radius in km from a single `Location` entry. Valid values: 1, 2, 5, 10, 15, 30, 50 (other values snap to nearest). Requires exactly one location; ignored if multiple locations are given. 0 = disabled. |
 | `Sort` | `string` | Sort order (see table below). |
 | `Page` | `int` | Zero-indexed page number. 15 results per page. |
+| `Availability` | `[]string` | Availability statuses to include. Valid values: `"available"`, `"negotiations"`, `"sold"`. nil = `["available", "negotiations"]`. `"sold"` is translated to the API's `"unavailable"` internally. |
 
 **Sort values:**
 

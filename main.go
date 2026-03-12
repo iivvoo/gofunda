@@ -57,6 +57,7 @@ func runSearch(args []string) {
 	energyLabel := fs.String("energy-label", "", "energy labels, comma-separated (e.g. A,A+,A++)")
 	radius := fs.Int("radius", 0, "search radius in km from a single location (valid: 1,2,5,10,15,30,50)")
 	page := fs.Int("page", 0, "page number, 0-indexed, 15 results per page")
+	availability := fs.String("availability", "", "availability filter, comma-separated: available,negotiations,sold (default: available,negotiations)")
 	fs.Parse(args)
 
 	locations := strings.Split(*location, ",")
@@ -74,6 +75,13 @@ func runSearch(args []string) {
 		}
 	}
 
+	var availabilities []string
+	if *availability != "" {
+		for _, a := range strings.Split(*availability, ",") {
+			availabilities = append(availabilities, strings.TrimSpace(a))
+		}
+	}
+
 	results, err := client.SearchListings(ctx, funda.SearchParams{
 		Location:     locations,
 		OfferingType: *offeringType,
@@ -85,6 +93,7 @@ func runSearch(args []string) {
 		EnergyLabel:  energyLabels,
 		RadiusKm:     *radius,
 		Page:         *page,
+		Availability: availabilities,
 	})
 	if err != nil {
 		log.Fatal(err)
