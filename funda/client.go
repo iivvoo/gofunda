@@ -8,13 +8,14 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
-	"net"
-	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
-	utls "github.com/refraction-networking/utls"
+	fhttp "github.com/bogdanfinn/fhttp"
+	tls_client "github.com/bogdanfinn/tls-client"
+	"github.com/bogdanfinn/tls-client/profiles"
 )
 
 const (
@@ -79,10 +80,33 @@ type SearchAgent struct {
 	Association string // e.g. "NVM"
 }
 
-// Client wraps an http.Client with Funda-specific TLS fingerprinting and headers.
+// fingerprintPool mirrors pyfunda's FINGERPRINT_POOL — tried in order on bot-block responses.
+// okhttp4_android_13 leads since it's the closest profile to a Dart/Flutter Android app.
+var fingerprintPool = []profiles.ClientProfile{
+	profiles.Okhttp4Android13,
+	profiles.Safari_IOS_15_5,
+	profiles.Safari_15_6_1,
+	profiles.Chrome_120,
+	profiles.Firefox_120,
+}
+
+func newTLSClient(profile profiles.ClientProfile) tls_client.HttpClient {
+	tc, err := tls_client.NewHttpClient(
+		tls_client.NewNoopLogger(),
+		tls_client.WithClientProfile(profile),
+		tls_client.WithTimeoutSeconds(30),
+	)
+	if err != nil {
+		panic(fmt.Sprintf("funda: failed to create TLS client: %v", err))
+	}
+	return tc
+}
+
+// Client wraps a bogdanfinn TLS client with Funda-specific headers and fingerprint rotation.
 type Client struct {
-	http       *http.Client
-	transport  *http.Transport
+	mu         sync.Mutex
+	tc         tls_client.HttpClient
+	profileIdx int
 	pollLogger func(id, status int)
 }
 
@@ -92,75 +116,120 @@ func (c *Client) SetPollLogger(fn func(id, status int)) {
 	c.pollLogger = fn
 }
 
-// Reset replaces the underlying HTTP transport and client with fresh ones,
-// discarding all cached connections and state. Use this after persistent
-// errors to ensure a clean slate before retrying.
+// Reset recreates the TLS client with the same profile, discarding cached connections.
 func (c *Client) Reset() {
-	t := newTransport()
-	c.transport = t
-	c.http = &http.Client{Transport: t, Timeout: 30 * time.Second}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tc = newTLSClient(fingerprintPool[c.profileIdx])
 }
 
-// NewClient creates a Client whose TLS handshake matches the Funda Android app.
+// rotateProfile advances to the next fingerprint in the pool and recreates the client.
+func (c *Client) rotateProfile() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.profileIdx = (c.profileIdx + 1) % len(fingerprintPool)
+	c.tc = newTLSClient(fingerprintPool[c.profileIdx])
+}
+
+// NewClient creates a Client using the first fingerprint in the pool.
 func NewClient() *Client {
-	t := newTransport()
-	return &Client{
-		http:      &http.Client{Transport: t, Timeout: 30 * time.Second},
-		transport: t,
-	}
-}
-
-func newTransport() *http.Transport {
-	spec := fundaSpec()
-	return &http.Transport{
-		DisableCompression: true, // we send Accept-Encoding manually
-		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, _, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			tcpConn, err := (&net.Dialer{Timeout: 30 * time.Second}).DialContext(ctx, network, addr)
-			if err != nil {
-				return nil, err
-			}
-			tlsConn := utls.UClient(tcpConn, &utls.Config{ServerName: host}, utls.HelloCustom)
-			if err := tlsConn.ApplyPreset(spec); err != nil {
-				tcpConn.Close()
-				return nil, err
-			}
-			if err := tlsConn.Handshake(); err != nil {
-				tcpConn.Close()
-				return nil, err
-			}
-			return tlsConn, nil
-		},
-	}
+	return &Client{tc: newTLSClient(fingerprintPool[0])}
 }
 
 // Get performs a GET request with listing headers and transparent gzip decompression.
 // Returns the response body, HTTP status code, and any error.
 func (c *Client) Get(ctx context.Context, url string) ([]byte, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, 0, err
-	}
-	req.Header = listingHeaders()
-	return c.do(req)
+	return c.doWithRetry(func() (*fhttp.Request, error) {
+		req, err := fhttp.NewRequestWithContext(ctx, fhttp.MethodGet, url, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header = listingHeaders()
+		return req, nil
+	})
 }
 
 // Post performs a POST request with transparent gzip decompression.
 // When forSearch is true, search headers are used; otherwise listing headers.
 func (c *Client) Post(ctx context.Context, url string, body []byte, forSearch bool) ([]byte, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	return c.doWithRetry(func() (*fhttp.Request, error) {
+		req, err := fhttp.NewRequestWithContext(ctx, fhttp.MethodPost, url, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		if forSearch {
+			req.Header = searchHeaders()
+		} else {
+			req.Header = listingHeaders()
+		}
+		return req, nil
+	})
+}
+
+// doWithRetry executes the request built by makeReq, rotating fingerprints on bot-block responses.
+func (c *Client) doWithRetry(makeReq func() (*fhttp.Request, error)) ([]byte, int, error) {
+	for attempt := 0; attempt <= len(fingerprintPool); attempt++ {
+		req, err := makeReq()
+		if err != nil {
+			return nil, 0, err
+		}
+
+		c.mu.Lock()
+		tc := c.tc
+		c.mu.Unlock()
+
+		raw, status, err := doOnce(tc, req)
+		if err != nil {
+			if attempt == len(fingerprintPool) {
+				return nil, 0, err
+			}
+			c.rotateProfile()
+			continue
+		}
+
+		// 403 = Akamai/WAF bot block → rotate fingerprint and retry.
+		// 503 = service unavailable → same treatment.
+		// 429 = rate limit → caller decides; don't burn fingerprints on it.
+		if status != fhttp.StatusForbidden && status != fhttp.StatusServiceUnavailable {
+			return raw, status, nil
+		}
+		if attempt == len(fingerprintPool) {
+			return raw, status, nil
+		}
+		c.rotateProfile()
+		time.Sleep(time.Duration(attempt+1) * 100 * time.Millisecond)
+	}
+	panic("unreachable")
+}
+
+func doOnce(tc tls_client.HttpClient, req *fhttp.Request) ([]byte, int, error) {
+	resp, err := tc.Do(req)
 	if err != nil {
 		return nil, 0, err
 	}
-	if forSearch {
-		req.Header = searchHeaders()
-	} else {
-		req.Header = listingHeaders()
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, resp.StatusCode, err
 	}
-	return c.do(req)
+
+	// fhttp may have already decompressed the body; only attempt gzip if the
+	// magic bytes are present (the profile transport sometimes strips Content-Encoding
+	// after decompressing, but sometimes leaves it set).
+	if len(body) > 1 && body[0] == 0x1f && body[1] == 0x8b {
+		gr, err := gzip.NewReader(bytes.NewReader(body))
+		if err != nil {
+			return nil, resp.StatusCode, fmt.Errorf("gzip: %w", err)
+		}
+		defer gr.Close()
+		body, err = io.ReadAll(gr)
+		if err != nil {
+			return nil, resp.StatusCode, err
+		}
+	}
+
+	return body, resp.StatusCode, nil
 }
 
 // GetListing fetches a listing by ID. IDs with 8+ digits are treated as tinyIds;
@@ -180,14 +249,14 @@ func (c *Client) GetListing(ctx context.Context, id string) ([]byte, error) {
 	}
 
 	// Fallback: tinyId 404 → try globalId
-	if isTiny && status == http.StatusNotFound {
+	if isTiny && status == fhttp.StatusNotFound {
 		body, status, err = c.Get(ctx, fmt.Sprintf(globalIDEndpoint, id))
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	if status != http.StatusOK {
+	if status != fhttp.StatusOK {
 		return nil, fmt.Errorf("listing %s: unexpected status %d", id, status)
 	}
 	return body, nil
@@ -204,8 +273,12 @@ func (c *Client) SearchListings(ctx context.Context, p SearchParams) ([]SearchRe
 	if err != nil {
 		return nil, err
 	}
-	if status != http.StatusOK {
-		return nil, fmt.Errorf("search: unexpected status %d", status)
+	if status != fhttp.StatusOK {
+		snippet := raw
+		if len(snippet) > 500 {
+			snippet = snippet[:500]
+		}
+		return nil, fmt.Errorf("search: status %d: %s", status, snippet)
 	}
 
 	return parseSearchResponse(raw)
@@ -273,43 +346,35 @@ func (c *Client) PollNewListings(ctx context.Context, sinceID, maxConsecutiveMis
 				continue
 			}
 
-			if status == http.StatusTooManyRequests {
+			if status == fhttp.StatusTooManyRequests {
 				// Back off and retry the same ID; do not advance the miss counter.
 				if c.pollLogger != nil {
 					c.pollLogger(currentID, status)
 				}
-				select {
-				case <-time.After(5 * time.Second):
-				case <-ctx.Done():
-					return
-				}
+				time.Sleep(5 * time.Second)
 				continue
 			}
 
-			if status != http.StatusOK {
+			if status != fhttp.StatusOK {
 				if c.pollLogger != nil {
 					c.pollLogger(currentID, status)
 				}
 				consecutiveMisses++
 				currentID++
+				time.Sleep(delay)
 				continue
 			}
 
 			consecutiveMisses = 0
 
 			if offeringType != "" {
-				var envelope struct {
+				var offering struct {
 					OfferingType string `json:"OfferingType"`
 				}
-				if err := json.Unmarshal(body, &envelope); err == nil {
-					expected := "Sale"
-					if offeringType == "rent" {
-						expected = "Rental"
-					}
-					if envelope.OfferingType != expected {
-						currentID++
-						continue
-					}
+				if err := json.Unmarshal(body, &offering); err == nil && offering.OfferingType != offeringType {
+					currentID++
+					time.Sleep(delay)
+					continue
 				}
 			}
 
@@ -319,14 +384,7 @@ func (c *Client) PollNewListings(ctx context.Context, sinceID, maxConsecutiveMis
 				return
 			}
 			currentID++
-
-			if delay > 0 {
-				select {
-				case <-time.After(delay):
-				case <-ctx.Done():
-					return
-				}
-			}
+			time.Sleep(delay)
 		}
 	}()
 	return ch
@@ -371,7 +429,11 @@ func buildSearchBody(p SearchParams) ([]byte, error) {
 			"path":  fmt.Sprintf("area_with_radius.%d", snapRadius(p.RadiusKm)),
 		}
 	} else if len(p.Location) > 0 {
-		params["selected_area"] = p.Location
+		lower := make([]string, len(p.Location))
+		for i, loc := range p.Location {
+			lower[i] = strings.ToLower(loc)
+		}
+		params["selected_area"] = lower
 	}
 
 	if len(p.EnergyLabel) > 0 {
@@ -499,7 +561,8 @@ func parseSearchResponse(data []byte) ([]SearchResult, error) {
 							Association string `json:"association"`
 						} `json:"agent"`
 						ThumbnailID []json.RawMessage `json:"thumbnail_id"`
-						Status      string            `json:"status"`					} `json:"_source"`
+						Status      string            `json:"status"`
+					} `json:"_source"`
 				} `json:"hits"`
 			} `json:"hits"`
 		} `json:"responses"`
@@ -592,87 +655,14 @@ func parseSearchResponse(data []byte) ([]SearchResult, error) {
 	return results, nil
 }
 
-// do executes a prepared request, handling gzip-decompression transparently.
-func (c *Client) do(req *http.Request) ([]byte, int, error) {
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer resp.Body.Close()
-
-	var reader io.Reader = resp.Body
-	if resp.Header.Get("Content-Encoding") == "gzip" {
-		gr, err := gzip.NewReader(resp.Body)
-		if err != nil {
-			return nil, resp.StatusCode, fmt.Errorf("gzip: %w", err)
-		}
-		defer gr.Close()
-		reader = gr
-	}
-
-	body, err := io.ReadAll(reader)
-	if err != nil {
-		return nil, resp.StatusCode, err
-	}
-	return body, resp.StatusCode, nil
-}
-
-// fundaSpec returns a utls ClientHelloSpec matching the Funda Android app JA3.
-func fundaSpec() *utls.ClientHelloSpec {
-	return &utls.ClientHelloSpec{
-		TLSVersMin: utls.VersionTLS12,
-		TLSVersMax: utls.VersionTLS13,
-		CipherSuites: []uint16{
-			0x1303, 0x1301, 0x1302, // TLS 1.3
-			0xCCA9, 0xCCA8, // ECDHE ChaCha20
-			0xC02B, 0xC02F, 0xC02C, 0xC030, // ECDHE GCM
-			0xC009, 0xC013, 0xC00A, 0xC014, // ECDHE CBC
-			0x009C, 0x009D, 0x002F, 0x0035, // RSA
-		},
-		CompressionMethods: []uint8{0},
-		Extensions: []utls.TLSExtension{
-			&utls.SNIExtension{},
-			&utls.ExtendedMasterSecretExtension{},
-			&utls.RenegotiationInfoExtension{},
-			&utls.SupportedCurvesExtension{
-				Curves: []utls.CurveID{utls.X25519, utls.CurveP256, utls.CurveP384},
-			},
-			&utls.SupportedPointsExtension{
-				SupportedPoints: []byte{0},
-			},
-			&utls.SessionTicketExtension{},
-			&utls.SignatureAlgorithmsExtension{
-				SupportedSignatureAlgorithms: []utls.SignatureScheme{
-					utls.ECDSAWithP256AndSHA256,
-					utls.PSSWithSHA256,
-					utls.PKCS1WithSHA256,
-					utls.ECDSAWithP384AndSHA384,
-					utls.PSSWithSHA384,
-					utls.PKCS1WithSHA384,
-					utls.PSSWithSHA512,
-					utls.PKCS1WithSHA512,
-				},
-			},
-			&utls.KeyShareExtension{
-				KeyShares: []utls.KeyShare{{Group: utls.X25519}},
-			},
-			&utls.PSKKeyExchangeModesExtension{
-				Modes: []uint8{utls.PskModeDHE},
-			},
-			&utls.SupportedVersionsExtension{
-				Versions: []uint16{utls.VersionTLS13, utls.VersionTLS12},
-			},
-		},
-	}
-}
-
-// listingHeaders generates headers for listing-detail-page requests.
-func listingHeaders() http.Header {
+// listingHeaders generates headers matching the Funda Android app for listing-detail requests.
+// Header order matches observed app traffic exactly.
+func listingHeaders() fhttp.Header {
 	traceID := strconv.FormatInt(rand.Int63n(9e18)+1e18, 10)
 	parentID := strconv.FormatInt(rand.Int63n(9e15)+1e15, 16)
 	tid := strconv.FormatInt(time.Now().Unix(), 16) + "00000000"
 
-	return http.Header{
+	return fhttp.Header{
 		"User-Agent":                  {"Dart/3.9 (dart:io)"},
 		"X-Datadog-Sampling-Priority": {"0"},
 		"X-Datadog-Origin":            {"rum"},
@@ -682,16 +672,28 @@ func listingHeaders() http.Header {
 		"X-Funda-App-Platform":        {"android"},
 		"Content-Type":                {"application/json"},
 		"Traceparent":                 {fmt.Sprintf("00-%s%s-%s-00", tid, traceID[:16], parentID)},
+		fhttp.HeaderOrderKey: {
+			"user-agent",
+			"x-datadog-sampling-priority",
+			"x-datadog-origin",
+			"tracestate",
+			"accept-encoding",
+			"x-datadog-parent-id",
+			"x-funda-app-platform",
+			"content-type",
+			"traceparent",
+		},
 	}
 }
 
-// searchHeaders generates headers for search/GraphQL requests.
-func searchHeaders() http.Header {
+// searchHeaders generates headers matching the Funda Android app for search requests.
+// Header order matches observed app traffic exactly.
+func searchHeaders() fhttp.Header {
 	traceID := strconv.FormatInt(rand.Int63n(9e18)+1e18, 10)
 	parentID := strconv.FormatInt(rand.Int63n(9e15)+1e15, 16)
 	tid := strconv.FormatInt(time.Now().Unix(), 16) + "00000000"
 
-	return http.Header{
+	return fhttp.Header{
 		"User-Agent":                  {"Dart/3.9 (dart:io)"},
 		"X-Datadog-Sampling-Priority": {"0"},
 		"X-Datadog-Origin":            {"rum"},
@@ -699,8 +701,20 @@ func searchHeaders() http.Header {
 		"Accept-Encoding":             {"gzip"},
 		"X-Datadog-Parent-Id":         {traceID},
 		"Content-Type":                {"application/json"},
-		"Traceparent":                 {fmt.Sprintf("00-%s%s-%s-00", tid, traceID[:16], parentID)},
 		"Referer":                     {"https://www.funda.nl/"},
-		"Accept":                      {"*/*"},
+		"Accept":                      {"application/json"},
+		"Traceparent":                 {fmt.Sprintf("00-%s%s-%s-00", tid, traceID[:16], parentID)},
+		fhttp.HeaderOrderKey: {
+			"user-agent",
+			"x-datadog-sampling-priority",
+			"x-datadog-origin",
+			"tracestate",
+			"accept-encoding",
+			"x-datadog-parent-id",
+			"content-type",
+			"referer",
+			"accept",
+			"traceparent",
+		},
 	}
 }
