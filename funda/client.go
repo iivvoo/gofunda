@@ -25,7 +25,7 @@ const (
 	globalIDEndpoint = listingBaseURL + "/globalId/%s"
 	searchURL        = "https://listing-search-wonen.funda.io/_msearch/template"
 	searchIndex      = "listings-wonen-searcher-alias-prod"
-	searchTemplateID = "search_result_20250805"
+	searchTemplateID = "search_result_20260227"
 	pageSize         = 15
 )
 
@@ -573,7 +573,32 @@ func parseSearchResponse(data []byte) ([]SearchResult, error) {
 	}
 
 	if len(resp.Responses) == 0 {
-		return nil, nil
+		return nil, fmt.Errorf("search: no responses in body: %.500s", data)
+	}
+
+	// Surface Elasticsearch-level errors (e.g. unknown template ID).
+	var errResp struct {
+		Responses []struct {
+			Error *struct {
+				Type         string `json:"type"`
+				Reason       string `json:"reason"`
+				FailedShards []struct {
+					Reason struct {
+						Type   string `json:"type"`
+						Reason string `json:"reason"`
+					} `json:"reason"`
+				} `json:"failed_shards"`
+			} `json:"error"`
+		} `json:"responses"`
+	}
+	if json.Unmarshal(data, &errResp) == nil && len(errResp.Responses) > 0 && errResp.Responses[0].Error != nil {
+		e := errResp.Responses[0].Error
+		detail := ""
+		if len(e.FailedShards) > 0 {
+			r := e.FailedShards[0].Reason
+			detail = fmt.Sprintf(" (shard: %s: %s)", r.Type, r.Reason)
+		}
+		return nil, fmt.Errorf("search: elasticsearch error: %s: %s%s", e.Type, e.Reason, detail)
 	}
 
 	hits := resp.Responses[0].Hits.Hits
